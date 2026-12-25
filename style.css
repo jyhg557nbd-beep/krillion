@@ -51,7 +51,7 @@ input,button{font-family:inherit}
 #balloon{position:fixed;right:6vw;bottom:12vh;font-size:44px;z-index:0;transition:bottom 1.4s cubic-bezier(.22,.8,.3,1),opacity .5s;filter:drop-shadow(0 8px 14px rgba(0,0,0,.25))}
 #balloon .cord{position:absolute;left:50%;top:34px;width:2px;height:26px;background:rgba(255,255,255,.7)}
 #balloon .basket{position:absolute;left:50%;top:58px;transform:translateX(-50%);width:16px;height:12px;background:#b4763a;border-radius:3px}
-#balloon.hidden{opacity:0}
+#balloon.hidden{display:block;opacity:0}
 
 /* ===== ВЕРХНЯЯ ПАНЕЛЬ ===== */
 #topbar{position:fixed;top:0;left:0;right:0;z-index:20;display:flex;align-items:center;justify-content:space-between;
@@ -65,7 +65,7 @@ input,button{font-family:inherit}
 .iconBtn:active{transform:scale(.94)}
 
 #timerWrap{position:relative;width:44px;height:44px;flex:none}
-#timerWrap.hidden{visibility:hidden}
+#timerWrap.hidden{display:block;visibility:hidden}
 .ring{width:44px;height:44px;transform:rotate(-90deg)}
 .ringBg{fill:none;stroke:rgba(255,255,255,.22);stroke-width:4}
 .ringFg{fill:none;stroke:var(--accent);stroke-width:4;stroke-linecap:round;stroke-dasharray:119.4;stroke-dashoffset:0;transition:stroke-dashoffset .2s linear}
@@ -102,6 +102,9 @@ input,button{font-family:inherit}
 .menuLinks{margin-top:16px;font-size:13px;color:var(--muted)}
 .menuLinks a{color:var(--accent);text-decoration:none}
 .dot{margin:0 6px}
+.syncBadge{display:inline-block;margin-left:6px;font-size:12px}
+.syncBadge.off{color:var(--danger)}
+.syncBadge.ok{color:var(--accent)}
 .demoNote{margin-top:14px;font-size:11.5px;color:var(--muted);line-height:1.5}
 
 /* ===== ЛОББИ ===== */
@@ -209,3 +212,6 @@ input,button{font-family:inherit}
   #screens{padding-top:96px}
   .gameGrid{max-width:520px;margin:0 auto}
 }
+
+/* ===== УТИЛИТЫ ===== */
+.hidden{display:none}

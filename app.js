@@ -141,24 +141,28 @@ const Backend = {
       this.mode = "firebase";
       return;
     }
+    setSyncBadge("Подключаемся…", "wait");
     try {
-      await loadScript("https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js");
+      await loadScript("mqtt.min.js");
       const client = mqtt.connect(MQTT_URL, {
         clientId: "vysota_" + Math.random().toString(16).slice(2, 12),
         clean: true,
         reconnectPeriod: 2000,
-        connectTimeout: 8000
+        connectTimeout: 12000,
+        keepalive: 30
       });
       await new Promise((res, rej) => {
-        const to = setTimeout(() => rej(new Error("MQTT timeout")), 9000);
+        const to = setTimeout(() => rej(new Error("MQTT timeout")), 14000);
         client.on("connect", () => { clearTimeout(to); res(); });
         client.on("error", () => { /* ждём reconnect */ });
       });
       this.mqtt = client;
       this.mode = "mqtt";
+      setSyncBadge("Связь есть", "ok");
     } catch (e) {
       this.mode = "demo";
       try { this.bc = new BroadcastChannel("vysota_demo"); } catch (e2) { this.bc = null; }
+      setSyncBadge("Нет связи", "off");
     }
   },
 
@@ -393,7 +397,17 @@ function toast(text, kind) {
 function modal(title, html) {
   $("modalTitle").textContent = title;
   $("modalBody").innerHTML = html;
+  $("modalClose").textContent = "Понятно";
   $("modal").classList.remove("hidden");
+}
+
+/* Индикатор связи с сервером синхронизации (виден в меню и лобби) */
+function setSyncBadge(text, kind) {
+  const el = $("syncBadge");
+  if (!el) return;
+  el.textContent = (kind === "ok" ? "🟢 " : kind === "off" ? "🔴 " : "🟡 ") + text;
+  el.className = "syncBadge " + (kind || "");
+  el.classList.remove("hidden");
 }
 
 let audioCtx = null;
@@ -1011,6 +1025,44 @@ async function saveRename() {
   toast("Ник изменён", "good");
 }
 
+/* Поиск комнаты по коду с повтором — retained-сообщение брокера
+   иногда приходит не с первого раза. */
+async function findRoom(code) {
+  for (let i = 0; i < 2; i++) {
+    const room = await Backend.get(code);
+    if (room) return room;
+    if (i === 0) await new Promise((r) => setTimeout(r, 800));
+  }
+  return null;
+}
+
+/* Окно приглашения по ссылке: сразу просим имя и подключаем к комнате. */
+function showInvite(code, room) {
+  const players = Object.keys((room && room.players) || {}).filter((pid) => room.players[pid]);
+  const host = room && room.players ? room.players[room.hostId] : null;
+  modal("Приглашение в игру", `
+    <p class="center">Комната <b>${escapeHtml(code)}</b>${host ? " · хозяин: " + escapeHtml(host.name) : ""}</p>
+    <p class="muted center">В лобби уже ${players.length} ${players.length === 1 ? "игрок" : "игрока"}</p>
+    <label class="field"><span>Твоё имя</span>
+      <input id="inviteName" maxlength="16" placeholder="Небоискатель" autocomplete="off" value="${escapeHtml(state.name || "")}">
+    </label>
+    <button id="inviteJoin" class="btn btnPrimary">Присоединиться 🚀</button>`);
+  $("modalClose").textContent = "Отмена";
+  const inp = $("inviteName");
+  const go = () => {
+    const nm = (inp.value || "").trim();
+    if (!nm) { toast("Введи имя", "warn"); inp.focus(); return; }
+    state.name = nm;
+    sessionStorage.setItem("vysota_name", nm);
+    $("inpName").value = nm;
+    $("modal").classList.add("hidden");
+    joinRoom(code);
+  };
+  $("inviteJoin").addEventListener("click", go);
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+  setTimeout(() => inp.focus(), 50);
+}
+
 /* ============================================================================
    16. ИНИЦИАЛИЗАЦИЯ И СОБЫТИЯ
    ============================================================================ */
@@ -1033,17 +1085,16 @@ async function boot() {
   const roomParam = (params.get("room") || "").toUpperCase();
   if (roomParam) {
     $("inpCode").value = roomParam;
-    const room = await Backend.get(roomParam);
+    const room = await findRoom(roomParam);
     if (room && room.status === "lobby") {
-      if (!$("inpName").value) {
-        modal("Приглашение в комнату " + roomParam, "Введи имя и жми «Войти», чтобы присоединиться к игре.");
-      } else {
-        joinRoom(roomParam);
-      }
+      if (state.name) joinRoom(roomParam);
+      else showInvite(roomParam, room);
     } else if (room) {
       toast("Игра в этой комнате уже началась", "warn");
+    } else if (Backend.mode === "demo") {
+      modal("Нет связи", "Не удалось подключиться к серверу синхронизации. Проверь интернет и открой ссылку заново.");
     } else {
-      toast("Комната не найдена", "warn");
+      toast("Комната не найдена — попроси новую ссылку", "warn");
     }
   }
 
