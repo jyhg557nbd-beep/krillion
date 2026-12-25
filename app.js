@@ -27,6 +27,7 @@ const ROUNDS = 7;              // раундов за игру
 const ROUND_SECONDS = 30;      // таймер раунда
 const UNIQUE_BONUS = 15;       // бонус за уникальный ответ
 const METERS_PER_POINT = 10;   // 1 очко = 10 метров высоты
+const MANUAL_POINTS = 50;      // очки за ответ, засчитанный хозяином вручную
 
 /* Очки за редкость: №1 → 10 очков, №50 → 100 очков, плавная шкала */
 function pointsForPos(pos) {
@@ -66,38 +67,136 @@ function levenshtein(a, b, max) {
   return prev[b.length];
 }
 
+/* Допускаем только «очень похожие» слова: 1 опечатка для коротких,
+   2 — для длинных. Иначе легко засчитать совсем другое слово. */
 function typoThreshold(len) {
-  if (len <= 4) return 1;
-  if (len <= 8) return 2;
-  return 3;
+  if (len <= 8) return 1;
+  return 2;
+}
+
+/* --- Английский ввод → русские ответы -------------------------------------
+   Игрок может написать ответ латиницей: либо транслитом («zenit», «moskva»),
+   либо английским названием («Moscow», «Germany»). Переводим в кириллицу:
+   сначала по словарю частых названий, затем транслитерацией. */
+const EN_RU = {
+  moscow: "москва", "saint petersburg": "санкт петербург", petersburg: "петербург",
+  london: "лондон", paris: "париж", berlin: "берлин", rome: "рим", madrid: "мадрид",
+  vienna: "вена", prague: "прага", warsaw: "варшава", athens: "афины", lisbon: "лиссабон",
+  amsterdam: "амстердам", brussels: "брюссель", stockholm: "стокгольм", oslo: "осло",
+  helsinki: "хельсинки", copenhagen: "копенгаген", dublin: "дублин", beijing: "пекин",
+  tokyo: "токио", delhi: "дели", washington: "вашингтон", ottawa: "оттава", cairo: "каир",
+  kyiv: "киев", kiev: "киев", minsk: "минск", baku: "баку", tbilisi: "тбилиси",
+  yerevan: "ереван", astana: "астана", ankara: "анкара", istanbul: "стамбул",
+  germany: "германия", france: "франция", italy: "италия", spain: "испания",
+  england: "англия", britain: "британия", poland: "польша", greece: "греция",
+  portugal: "португалия", netherlands: "нидерланды", holland: "голландия",
+  belgium: "бельгия", austria: "австрия", switzerland: "швейцария", sweden: "швеция",
+  norway: "норвегия", finland: "финляндия", denmark: "дания", ireland: "ирландия",
+  iceland: "исландия", turkey: "турция", china: "китай", japan: "япония", india: "индия",
+  usa: "сша", america: "америка", russia: "россия", ukraine: "украина", belarus: "беларусь",
+  egypt: "египет", brazil: "бразилия", canada: "канада", australia: "австралия",
+  mexico: "мексика", argentina: "аргентина", hungary: "венгрия", romania: "румыния",
+  bulgaria: "болгария", croatia: "хорватия", serbia: "сербия", slovakia: "словакия",
+  czechia: "чехия", "czech republic": "чехия", lithuania: "литва", latvia: "латвия",
+  estonia: "эстония", georgia: "грузия", armenia: "армения", azerbaijan: "азербайджан",
+  kazakhstan: "казахстан", uzbekistan: "узбекистан", mongolia: "монголия",
+  vietnam: "вьетнам", thailand: "таиланд", korea: "корея", "south korea": "корея",
+  iran: "иран", iraq: "ирак", israel: "израиль", "saudi arabia": "саудовская аравия",
+  morocco: "марокко", nigeria: "нигерия", kenya: "кения", peru: "перу", chile: "чили",
+  cuba: "куба", colombia: "колумбия"
+};
+
+/* Латиница → кириллица (транслит). Многосимвольные правила — первыми. */
+const LAT_RULES = [
+  ["shch", "щ"], ["yo", "ё"], ["zh", "ж"], ["kh", "х"], ["ts", "ц"], ["ch", "ч"],
+  ["sh", "ш"], ["yu", "ю"], ["ya", "я"], ["ye", "е"], ["je", "е"], ["ph", "ф"],
+  ["th", "т"], ["ck", "к"], ["qu", "кв"], ["oo", "у"], ["ee", "и"],
+  ["a", "а"], ["b", "б"], ["c", "к"], ["d", "д"], ["e", "е"], ["f", "ф"], ["g", "г"],
+  ["h", "х"], ["i", "и"], ["j", "дж"], ["k", "к"], ["l", "л"], ["m", "м"], ["n", "н"],
+  ["o", "о"], ["p", "п"], ["q", "к"], ["r", "р"], ["s", "с"], ["t", "т"], ["u", "у"],
+  ["v", "в"], ["w", "в"], ["x", "кс"], ["y", "и"], ["z", "з"]
+];
+
+function translitLatToCyr(s) {
+  const t = String(s || "").toLowerCase();
+  let out = "";
+  let i = 0;
+  while (i < t.length) {
+    let hit = null;
+    for (const [lat, cyr] of LAT_RULES) {
+      if (t.startsWith(lat, i)) { hit = [lat.length, cyr]; break; }
+    }
+    if (hit) { out += hit[1]; i += hit[0]; } else { out += t[i]; i++; }
+  }
+  return out;
+}
+
+/* Кириллица → латиница — чтобы русский ответ совпал с латинской записью в базе. */
+const CYR_RULES = [
+  ["щ", "shch"], ["ё", "yo"], ["ж", "zh"], ["х", "kh"], ["ц", "ts"], ["ч", "ch"],
+  ["ш", "sh"], ["ю", "yu"], ["я", "ya"], ["й", "y"], ["ы", "y"], ["э", "e"],
+  ["а", "a"], ["б", "b"], ["в", "v"], ["г", "g"], ["д", "d"], ["е", "e"], ["з", "z"],
+  ["и", "i"], ["к", "k"], ["л", "l"], ["м", "m"], ["н", "n"], ["о", "o"], ["п", "p"],
+  ["р", "r"], ["с", "s"], ["т", "t"], ["у", "u"], ["ф", "f"], ["ь", ""], ["ъ", ""]
+];
+
+function translitCyrToLat(s) {
+  const t = String(s || "").toLowerCase();
+  let out = "";
+  let i = 0;
+  while (i < t.length) {
+    let hit = null;
+    for (const [cyr, lat] of CYR_RULES) {
+      if (t.startsWith(cyr, i)) { hit = [cyr.length, lat]; break; }
+    }
+    if (hit) { out += hit[1]; i += hit[0]; } else { out += t[i]; i++; }
+  }
+  return out;
+}
+
+/* Варианты написания ответа, которые стоит проверить в базе. */
+function inputVariants(rawText) {
+  const base = normalize(rawText);
+  if (!base) return [];
+  const out = [base];
+  if (/[a-z]/.test(base)) {
+    if (EN_RU[base]) out.push(normalize(EN_RU[base]));
+    out.push(normalize(translitLatToCyr(base)));
+  }
+  if (/[а-я]/.test(base)) out.push(normalize(translitCyrToLat(base)));
+  return out.filter((v, i) => v && out.indexOf(v) === i);
 }
 
 /* Ищем ответ в базе темы. Возвращает { pos, word } или null */
 function findAnswer(topicIndex, rawText) {
   const q = QUESTIONS[topicIndex];
   if (!q) return null;
-  const text = normalize(rawText);
-  if (!text) return null;
+  const texts = inputVariants(rawText);
+  if (!texts.length) return null;
 
   // 1) точное совпадение с основным словом или синонимом
-  for (let i = 0; i < q.answers.length; i++) {
-    const a = q.answers[i];
-    const variants = [a.word].concat(a.syn || []);
-    for (const v of variants) {
-      if (normalize(v) === text) return { pos: i + 1, word: a.word };
+  for (const text of texts) {
+    for (let i = 0; i < q.answers.length; i++) {
+      const a = q.answers[i];
+      const variants = [a.word].concat(a.syn || []);
+      for (const v of variants) {
+        if (normalize(v) === text) return { pos: i + 1, word: a.word };
+      }
     }
   }
 
   // 2) мягкая проверка опечаток
   let best = null;
-  for (let i = 0; i < q.answers.length; i++) {
-    const a = q.answers[i];
-    const variants = [a.word].concat(a.syn || []);
-    for (const v of variants) {
-      const nv = normalize(v);
-      const max = typoThreshold(Math.max(nv.length, text.length));
-      const d = levenshtein(text, nv, max);
-      if (d <= max && (!best || d < best.d)) best = { d, pos: i + 1, word: a.word };
+  for (const text of texts) {
+    for (let i = 0; i < q.answers.length; i++) {
+      const a = q.answers[i];
+      const variants = [a.word].concat(a.syn || []);
+      for (const v of variants) {
+        const nv = normalize(v);
+        const max = typoThreshold(Math.max(nv.length, text.length));
+        const d = levenshtein(text, nv, max);
+        if (d <= max && (!best || d < best.d)) best = { d, pos: i + 1, word: a.word };
+      }
     }
   }
   return best ? { pos: best.pos, word: best.word } : null;
@@ -206,7 +305,7 @@ const Backend = {
       return snap.exists() ? snap.val() : null;
     }
     if (this.mode === "mqtt") {
-      if (this.room) return this.room;
+      if (this.room && this.room.code === code) return this.room;
       return await this._mqttFetch(code);
     }
     return this._demoGet(code);
@@ -283,17 +382,22 @@ const Backend = {
     return new Promise((res) => {
       const topic = this.topicState(code);
       let done = false;
-      const handler = (t, payload) => {
-        if (t !== topic || done) return;
+      let handler = null;
+      const finish = (val) => {
+        if (done) return;
         done = true;
-        this.mqtt.removeListener("message", handler);
-        try { res(JSON.parse(payload.toString())); } catch (e) { res(null); }
+        if (handler) this.mqtt.removeListener("message", handler);
+        this.mqtt.unsubscribe(topic);
+        if (val) this.room = val; // кэш: повторный get() не должен ждать брокера
+        res(val);
+      };
+      handler = (t, payload) => {
+        if (t !== topic || done) return;
+        try { finish(JSON.parse(payload.toString())); } catch (e) { finish(null); }
       };
       this.mqtt.on("message", handler);
       this.mqtt.subscribe(topic);
-      setTimeout(() => {
-        if (!done) { done = true; this.mqtt.removeListener("message", handler); res(null); }
-      }, 3500);
+      setTimeout(() => finish(null), 3500);
     });
   },
 
@@ -591,6 +695,7 @@ function onRoomUpdate(room) {
   } else if (room.status === "playing") {
     if (prevStatus !== "playing" || prevRound !== room.round) startRound();
     renderGame();
+    if (prevStatus !== "playing") showScreen("screen-game");
     maybeReveal();
   } else if (room.status === "results") {
     renderResults();
@@ -797,6 +902,7 @@ function computeResults(room, round) {
         answered: !!a,
         word: a ? a.word : null,
         pos: a ? a.pos : 0,
+        manual: !!(a && a.manual),
         key: a && a.pos ? "p" + a.pos : null
       };
     });
@@ -807,6 +913,7 @@ function computeResults(room, round) {
 
   rows.forEach((r) => {
     if (!r.answered) { r.points = 0; r.tag = "none"; return; }
+    if (r.manual) { r.points = MANUAL_POINTS; r.tag = "manual"; return; }
     if (!r.pos) { r.points = 0; r.tag = "zero"; return; }
     if (counts[r.key] > 1) { r.points = 0; r.tag = "match"; return; }
     r.points = pointsForPos(r.pos) + UNIQUE_BONUS;
@@ -838,7 +945,7 @@ function collectRareAnswers(room) {
   const out = [];
   for (let rd = 1; rd <= room.round; rd++) {
     computeResults(room, rd).forEach((r) => {
-      if (r.points > 0) out.push({ round: rd, name: r.name, word: r.word, pos: r.pos, points: r.points });
+      if (r.points > 0 && r.tag !== "manual") out.push({ round: rd, name: r.name, word: r.word, pos: r.pos, points: r.points });
     });
   }
   return out.sort((a, b) => b.points - a.points).slice(0, 8);
@@ -854,19 +961,26 @@ function renderResults() {
   $("resultsTitle").textContent = "Раунд " + round + " из " + ROUNDS;
   $("resultsTopic").textContent = "Тема: " + (QUESTIONS[qi] ? QUESTIONS[qi].topic : "—");
 
+  const isHostNow = state.isHost;
   $("resultsList").innerHTML = rows.map((r, i) => {
     const tag = r.tag === "match" ? '<span class="tag match">Совпадение!</span>'
       : r.tag === "unique" ? '<span class="tag unique">Уникально +' + UNIQUE_BONUS + "</span>"
+      : r.tag === "manual" ? '<span class="tag unique">Засчитано</span>'
       : r.tag === "zero" ? '<span class="tag zero">Нет в базе</span>'
       : '<span class="tag zero">Не ответил</span>';
     const answer = r.answered ? escapeHtml(r.word) + (r.pos ? " · №" + r.pos : "") : "—";
+    const hostBtn = isHostNow && r.answered && r.tag === "zero"
+      ? `<button class="btnAccept" data-pid="${r.pid}">Засчитать</button>`
+      : isHostNow && r.tag === "manual"
+      ? `<button class="btnAccept undo" data-pid="${r.pid}">Отменить</button>`
+      : "";
     return `<div class="resRow ${r.pid === state.pid ? "me" : ""} ${r.tag === "match" ? "dupe" : ""}">
       <div class="resRank">${i + 1}</div>
       <div class="resMain">
         <div class="resName">${escapeHtml(r.name)}${r.pid === state.pid ? " (ты)" : ""}</div>
         <div class="resAnswer">${answer}</div>
       </div>
-      <div class="resPts"><b>${r.points > 0 ? "+" + r.points : "0"}</b>${tag}</div>
+      <div class="resPts"><b>${r.points > 0 ? "+" + r.points : "0"}</b>${tag}${hostBtn}</div>
     </div>`;
   }).join("");
 
@@ -1114,6 +1228,18 @@ function bindEvents() {
   $("btnRename").addEventListener("click", openRename);
   $("answerForm").addEventListener("submit", submitAnswer);
   $("btnNext").addEventListener("click", nextRound);
+  // Хозяин вручную засчитывает/отменяет ответ игрока (сбрасываем _scored, чтобы пересчитать)
+  $("resultsList").addEventListener("click", (e) => {
+    const btn = e.target.closest(".btnAccept");
+    if (!btn || !state.isHost || !state.room) return;
+    const pid = btn.dataset.pid;
+    const round = state.room.round;
+    const undo = btn.classList.contains("undo");
+    Backend.update(state.code, {
+      ["answers/" + round + "/" + pid + "/manual"]: undo ? null : true,
+      _scored: 0
+    });
+  });
   $("btnAgain").addEventListener("click", () => { if (state.isHost) startGame(); else toast("Ждём хозяина комнаты"); });
   $("btnToMenu").addEventListener("click", leaveRoom);
   $("btnShareTg").addEventListener("click", shareToTelegram);
