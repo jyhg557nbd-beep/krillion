@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Высота — игра про редкие ответы</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+
+<div id="sky"></div>
+<div id="stars"></div>
+<div id="clouds">
+  <div class="cloud c1"></div>
+  <div class="cloud c2"></div>
+  <div class="cloud c3"></div>
+</div>
+<div id="ground"><div class="hills"></div></div>
+<div id="balloon" class="hidden"><span class="cord"></span><span class="basket"></span></div>
+
+<header id="topbar" class="hidden">
+  <div class="brand">ВЫСОТА<span>раунд <b id="roundLabel">1/7</b></span></div>
+  <div id="timerWrap"><svg viewBox="0 0 44 44" class="ring"><circle class="ringBg" cx="22" cy="22" r="19"/><circle id="ringFg" class="ringFg" cx="22" cy="22" r="19"/></svg><span id="timerText">30</span></div>
+  <div class="topRight"><span id="codeChip" class="chip hidden"></span><button id="btnMute" class="iconBtn" title="Звук">🔊</button></div>
+</header>
+
+<main id="screens">
+
+  <!-- ЭКРАН: МЕНЮ -->
+  <section id="screen-menu" class="screen active">
+    <div class="menuCard card">
+      <div class="logo">
+        <div class="logoBalloon">🎈</div>
+        <h1>ВЫСОТА</h1>
+        <p class="tagline">Отвечай реже остальных — летай выше</p>
+      </div>
+      <label class="field">
+        <span>Твоё имя</span>
+        <input id="inpName" maxlength="16" placeholder="Небоискатель" autocomplete="off">
+      </label>
+      <button id="btnCreate" class="btn btnPrimary">Создать комнату</button>
+      <div class="joinRow">
+        <input id="inpCode" maxlength="6" placeholder="КОД КОМНАТЫ" autocomplete="off" autocapitalize="characters">
+        <button id="btnJoin" class="btn btnGhost">Войти</button>
+      </div>
+      <div class="menuLinks">
+        <a href="#" id="linkHow">Как играть?</a>
+        <span class="dot">·</span>
+        <span id="tgBadge" class="hidden">Telegram Mini App</span>
+      </div>
+      <p class="demoNote">Играй с друзьями по ссылке — создай комнату и отправь приглашение. Комнаты синхронизируются автоматически.</p>
+    </div>
+  </section>
+
+  <!-- ЭКРАН: ЛОББИ -->
+  <section id="screen-lobby" class="screen">
+    <div class="card">
+      <div class="lobbyHead">
+        <div>
+          <div class="muted">Код комнаты</div>
+          <div id="roomCode" class="roomCode">——</div>
+        </div>
+        <button id="btnLeave" class="iconBtn" title="Выйти">✕</button>
+      </div>
+      <div id="playersList" class="playersList"></div>
+      <button id="btnRename" class="btn btnGhost">✏️ Сменить ник</button>
+      <div id="shareBox" class="shareBox hidden">
+        <div class="shareRow">
+          <input id="inviteLink" readonly>
+          <button id="btnCopy" class="iconBtn" title="Скопировать ссылку">⧉</button>
+        </div>
+        <button id="btnShareTg" class="btn btnGhost">📨 Пригласить друга в Telegram</button>
+      </div>
+      <div id="waitingBox" class="waitingBox hidden"><span class="spinner"></span> Ждём игроков…</div>
+      <button id="btnStart" class="btn btnPrimary hidden">В полёт! 🚀</button>
+      <p class="hint" id="hostHint"></p>
+    </div>
+  </section>
+
+  <!-- ЭКРАН: ИГРА -->
+  <section id="screen-game" class="screen">
+    <div class="gameGrid">
+      <div class="altimeter card">
+        <div class="altTitle">ВЫСОТА ПОЛЁТА</div>
+        <div class="altValue"><span id="myAlt">0</span><small> м</small></div>
+        <div class="altBar"><div id="altFill"></div><div id="ghostFill"></div></div>
+        <div class="altScale"><span>0</span><span id="altMax">4000</span><span>8000</span></div>
+        <div id="lastRoundInfo" class="lastRound muted"></div>
+      </div>
+      <div class="board card">
+        <div id="topicCard" class="topicCard">
+          <div class="topicLabel">Тема раунда</div>
+          <div id="topicText" class="topicText">…</div>
+        </div>
+        <form id="answerForm" class="answerForm">
+          <input id="inpAnswer" maxlength="40" placeholder="Твой самый редкий ответ…" autocomplete="off">
+          <button id="btnSend" type="submit" class="btn btnPrimary">Ответить</button>
+        </form>
+        <div id="answerStatus" class="answerStatus"></div>
+        <div id="playersMini" class="playersMini"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ЭКРАН: РЕЗУЛЬТАТЫ РАУНДА -->
+  <section id="screen-results" class="screen">
+    <div class="card">
+      <h2 id="resultsTitle" class="center">Раунд окончен</h2>
+      <div id="resultsTopic" class="resultsTopic muted center"></div>
+      <div id="resultsList" class="resultsList"></div>
+      <div id="resultsBest" class="resultsBest"></div>
+      <button id="btnNext" class="btn btnPrimary hidden">Дальше</button>
+      <div id="waitingResults" class="waitingBox hidden"><span class="spinner"></span> Ждём остальных…</div>
+    </div>
+  </section>
+
+  <!-- ЭКРАН: ФИНАЛ -->
+  <section id="screen-final" class="screen">
+    <div class="card finalCard">
+      <h2 class="center">🏁 Полёт завершён</h2>
+      <div id="podium" class="podium"></div>
+      <div id="finalList" class="finalList"></div>
+      <div class="finalBlock">
+        <div class="finalBlockTitle">Самые редкие ответы за игру</div>
+        <div id="rareAnswers" class="rareAnswers"></div>
+      </div>
+      <button id="btnAgain" class="btn btnPrimary">Играть ещё раз</button>
+      <button id="btnToMenu" class="btn btnGhost">В меню</button>
+    </div>
+  </section>
+
+</main>
+
+<div id="modal" class="modal hidden">
+  <div class="modalCard card">
+    <h3 id="modalTitle">Заголовок</h3>
+    <div id="modalBody" class="modalBody"></div>
+    <button id="modalClose" class="btn btnPrimary">Понятно</button>
+  </div>
+</div>
+
+<div id="toasts"></div>
+
+<script src="questions.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
