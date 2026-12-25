@@ -199,7 +199,34 @@ function findAnswer(topicIndex, rawText) {
       }
     }
   }
-  return best ? { pos: best.pos, word: best.word } : null;
+  if (best) return { pos: best.pos, word: best.word };
+
+  // 3) короткая форма длинного названия: «Охотское» → «Охотское море»,
+  //    «лаптевых» → «Море Лаптевых». Срабатывает, только если такой набор слов
+  //    подходит ровно к одному ответу темы — иначе «море» подошло бы ко всем морям.
+  const words = (s) => normalize(s).split(/[\s-]+/).filter(Boolean);
+  for (const text of texts) {
+    if (text.length < 3) continue;
+    const tw = words(text);
+    if (!tw.length) continue;
+    const hits = new Set();
+    for (let i = 0; i < q.answers.length; i++) {
+      const a = q.answers[i];
+      const variants = [a.word].concat(a.syn || []);
+      for (const v of variants) {
+        const vw = words(v);
+        if (tw.every((w) => vw.some((x) => {
+          const max = typoThreshold(Math.max(w.length, x.length));
+          return levenshtein(w, x, max) <= max;
+        }))) { hits.add(i + 1); break; }
+      }
+    }
+    if (hits.size === 1) {
+      const pos = hits.values().next().value;
+      return { pos, word: q.answers[pos - 1].word };
+    }
+  }
+  return null;
 }
 
 /* ============================================================================
@@ -855,30 +882,32 @@ async function submitAnswer(e) {
 
   const qi = currentTopicIndex();
   const found = findAnswer(qi, raw);
-  state.answered = true;
-  state.myAnswer = found
-    ? { word: found.word, pos: found.pos, points: pointsForPos(found.pos), raw }
-    : { word: raw, pos: null, points: 0, raw };
+  const round = state.room.round;
 
-  haptic(found ? "success" : "error");
   if (found) {
+    state.answered = true;
+    state.myAnswer = { word: found.word, pos: found.pos, points: pointsForPos(found.pos), raw };
+    haptic("success");
     beep(880, 0.1);
     $("answerStatus").className = "answerStatus ok";
     $("answerStatus").textContent = "Есть в базе! Редкость №" + found.pos + " — ждём остальных…";
+    await Backend.update(state.code, {
+      ["answers/" + round + "/" + state.pid]: { word: found.word, pos: found.pos, ts: Date.now() },
+      ["players/" + state.pid + "/answered"]: true
+    });
   } else {
+    // Нет в базе: запоминаем попытку (хозяин сможет засчитать вручную),
+    // но игрок вправе написать другой ответ — раунд его не «закрывает».
+    haptic("error");
     beep(220, 0.18, "square");
     $("answerStatus").className = "answerStatus err";
-    $("answerStatus").textContent = "Такого ответа нет в базе (0 очков). Ждём остальных…";
+    $("answerStatus").textContent = "Такого ответа нет в базе. Напиши другой!";
+    $("inpAnswer").value = "";
+    $("inpAnswer").focus();
+    await Backend.update(state.code, {
+      ["answers/" + round + "/" + state.pid]: { word: raw, pos: 0, ts: Date.now() }
+    });
   }
-
-  await Backend.update(state.code, {
-    ["answers/" + state.room.round + "/" + state.pid]: {
-      word: found ? found.word : raw,
-      pos: found ? found.pos : 0,
-      ts: Date.now()
-    },
-    ["players/" + state.pid + "/answered"]: true
-  });
 
   renderGame();
   maybeReveal();
@@ -890,7 +919,8 @@ async function maybeReveal() {
   if (!r || r.status !== "playing") return;
   const players = Object.keys(r.players || {}).filter((pid) => r.players[pid]);
   const answers = (r.answers && r.answers[r.round]) || {};
-  const allAnswered = players.length > 0 && players.every((pid) => answers[pid]);
+  // Промах (pos 0) не закрывает раунд — игрок может написать другой ответ.
+  const allAnswered = players.length > 0 && players.every((pid) => answers[pid] && answers[pid].pos > 0);
   const timeUp = Date.now() >= (r.roundStartedAt || 0) + ROUND_SECONDS * 1000;
   if (!allAnswered && !timeUp) return;
 
@@ -1283,7 +1313,10 @@ function bindEvents() {
         <li>Очки умножаются на ${METERS_PER_POINT} и превращаются в <b>высоту полёта в метрах</b>.</li>
         <li>Всего ${ROUNDS} раундов. Кто выше всех — тот победил.</li>
       </ol>
-      <p>Опечатки прощаются: «Санкт-Петербург», «питер» и «спб» — это один ответ.</p>`);
+      <p>Опечатки прощаются: «Санкт-Петербург», «питер» и «спб» — это один ответ.
+      Можно писать коротко: «Охотское» вместо «Охотское море». Английские названия тоже
+      понимаются: «Moscow» = «Москва».</p>
+      <p>Если ответа нет в базе — напиши другой, попыток сколько угодно.</p>`);
   });
   window.addEventListener("beforeunload", () => {
     if (state.code) {
