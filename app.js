@@ -231,7 +231,13 @@ const Backend = {
   demoKey: (code) => "vysota_demo_" + code,
   bc: null,
 
-  async init() {
+  ready: null,
+  init() {
+    if (!this.ready) this.ready = this._init();
+    return this.ready;
+  },
+
+  async _init() {
     if (FIREBASE_CONFIG.databaseURL) {
       await loadScript("https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js");
       await loadScript("https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js");
@@ -284,8 +290,11 @@ const Backend = {
     if (this.mode === "firebase") { await this.db.ref("rooms/" + code).update(patch); return; }
     if (this.mode === "mqtt") {
       if (this.amHost) {
-        if (!this.room) this.room = {};
-        Object.keys(patch).forEach((p) => setPath(this.room, p, patch[p]));
+        // Важно: не мутируем текущий объект, иначе UI не увидит переход
+        // «лобби → игра» (prev и room окажутся одним и тем же объектом).
+        const next = JSON.parse(JSON.stringify(this.room || {}));
+        Object.keys(patch).forEach((p) => setPath(next, p, patch[p]));
+        this.room = next;
         this._publishState(code);
         if (this.cb) this.cb(this.room);
       } else {
@@ -364,16 +373,18 @@ const Backend = {
     let msg;
     try { msg = JSON.parse(payload.toString()); } catch (e) { return; }
     if (!this.room) return;
+    const next = JSON.parse(JSON.stringify(this.room)); // копия — см. комментарий в update()
     if (msg.t === "join") {
-      if (!this.room.players) this.room.players = {};
-      if (!this.room.players[msg.pid]) {
-        this.room.players[msg.pid] = { name: msg.name, alt: 0, total: 0, answered: false, joinedAt: Date.now() };
+      if (!next.players) next.players = {};
+      if (!next.players[msg.pid]) {
+        next.players[msg.pid] = { name: msg.name, alt: 0, total: 0, answered: false, joinedAt: Date.now() };
       }
     } else if (msg.t === "patch") {
-      Object.keys(msg.patch || {}).forEach((p) => setPath(this.room, p, msg.patch[p]));
+      Object.keys(msg.patch || {}).forEach((p) => setPath(next, p, msg.patch[p]));
     } else if (msg.t === "leave") {
-      if (this.room.players) delete this.room.players[msg.pid];
+      if (next.players) delete next.players[msg.pid];
     }
+    this.room = next;
     this._publishState(code);
     if (this.cb) this.cb(this.room);
   },
@@ -599,6 +610,7 @@ function playerList() {
 }
 
 async function createRoom() {
+  if (Backend.ready) await Backend.ready; // ждём подключения, иначе комната уйдёт в офлайн-режим
   const name = ($("inpName").value || "").trim() || "Игрок";
   state.name = name;
   state.pid = state.pid || uid();
@@ -625,6 +637,7 @@ async function createRoom() {
 }
 
 async function joinRoom(code) {
+  if (Backend.ready) await Backend.ready; // ждём подключения, иначе комната не найдётся
   code = (code || "").toUpperCase().trim();
   if (!code) { toast("Введите код комнаты", "warn"); return; }
   const name = ($("inpName").value || "").trim() || "Игрок";
